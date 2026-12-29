@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Maison en 3D</title>
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px 16px;background:light-dark(#e9e4da,#1d1f1f);color:light-dark(#1b1f22,#f2efe8);font:16px/1.45 system-ui,sans-serif}
+form{width:100%;max-width:360px}
+h1{font-size:30px;line-height:1.1;margin:0 0 8px}
+p{margin:0 0 20px;color:light-dark(#565b5e,#b9b7b0)}
+label{display:block;font-weight:600;margin-bottom:6px}
+input{width:100%;min-height:50px;font:inherit;font-size:18px;padding:0 14px;border:1px solid light-dark(#b9b1a0,#5a5f61);border-radius:8px;background:light-dark(#fff,#2a2d2e);color:inherit}
+button{width:100%;min-height:50px;margin-top:12px;font:inherit;font-size:17px;font-weight:600;border:0;border-radius:8px;background:#a9432b;color:#fff;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+input:focus-visible,button:focus-visible{outline:3px solid #a9432b;outline-offset:2px}
+#etat{min-height:24px;margin:12px 0 0}
+</style>
+</head>
+<body>
+<form id="f">
+  <h1>Maison en 3D</h1>
+  <p>Visite réservée. Entre le code que le propriétaire t'a donné.</p>
+  <label for="code">Code d'accès</label>
+  <input id="code" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+  <button id="ok">Ouvrir la visite</button>
+  <p id="etat" role="status"></p>
+</form>
+<script>
+{
+// Le contenu (visite.bin) est chiffré en AES-256-GCM. La clé vient du code, par PBKDF2.
+const $=i=>document.getElementById(i), norm=s=>s.toLowerCase().replace(/[^a-z0-9]/g,'');
+const garde=(k,v)=>{try{return v===undefined?sessionStorage.getItem(k):v===null?sessionStorage.removeItem(k):sessionStorage.setItem(k,v)}catch(e){return null}};
+let data=null;
+const charge=async()=>{
+  if(data)return data;
+  const r=await fetch('visite.bin',{cache:'no-cache'}); if(!r.ok)throw Error('reseau');
+  const total=+r.headers.get('Content-Length')||0, rd=r.body.getReader(), parts=[]; let n=0;
+  for(;;){const {done,value}=await rd.read(); if(done)break; parts.push(value); n+=value.length; $('etat').textContent='Chargement '+(total>=n?Math.round(n/total*100)+' %':(n/1e6).toFixed(1).replace('.',',')+' Mo')}
+  data=new Uint8Array(n); let o=0; for(const p of parts){data.set(p,o);o+=p.length} return data};
+const b64=u=>new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result.split(',')[1]);f.onerror=no;f.readAsDataURL(new Blob([u]))});
+const ouvre=async code=>{
+  $('ok').disabled=true;
+  try{
+    const d=await charge(); $('etat').textContent='Vérification du code…';
+    const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(norm(code)),'PBKDF2',false,['deriveKey']);
+    const key=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:d.slice(0,16),iterations:600000},base,{name:'AES-GCM',length:256},false,['decrypt']);
+    let clair; try{clair=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:d.slice(16,28)},key,d.slice(28)))}catch(e){throw Error('code')}
+    const n=new DataView(clair.buffer).getUint32(0), t=JSON.parse(new TextDecoder().decode(clair.slice(4,4+n))), m=await b64(clair.slice(4+n));
+    garde('code',norm(code));
+    const html=t.html.replace('<script src="modele.js"></'+'script>',()=>'<script>var MODELE="'+m+'",ROOMS='+t.rooms+';self.MODELE=MODELE;self.ROOMS=ROOMS</'+'script>');
+    document.open();document.write(html);document.close();
+  }catch(e){
+    garde('code',null); $('ok').disabled=false;
+    $('etat').textContent=e.message==='code'?"Ce code n'est pas bon. Vérifie-le et réessaie.":e.message==='reseau'?"Le fichier de la visite n'a pas pu être chargé. Vérifie ta connexion et réessaie.":"La visite n'a pas pu s'ouvrir. Mets ton navigateur à jour ou essaie avec un autre.";
+    $('code').select()}
+};
+$('f').onsubmit=e=>{e.preventDefault();ouvre($('code').value)};
+const h=norm(location.hash.slice(1)); if(h)history.replaceState(null,'',location.pathname);
+const c=h||garde('code'); if(c)ouvre(c);
+}
+</script>
+</body>
+</html>
